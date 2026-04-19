@@ -1,0 +1,5 @@
+# Rust build artifacts
+/target/
+
+# Compiled Drift bytecode
+*.drfc

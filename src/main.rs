@@ -14,107 +14,141 @@ use semantic::SemanticAnalyzer;
 use compiler::Compiler;
 use vm::VM;
 
+use std::env;
+use std::fs;
+use std::process;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn main() {
-    println!("=== Drift Compiler Test Suite ===\n");
-    
-    // Test 1: Deployment Retry System
-    test_deployment_retries();
-    
-    // Test 2: Temperature Check
-    test_temperature_logic();
-    
-    // Test 3: Countdown Timer
-    test_countdown();
-    
-    // Test 4: Score Calculation
-    test_score_calculation();
-    
-    println!("\n✓ All tests completed successfully!");
-}
+    let args: Vec<String> = env::args().collect();
 
-fn test_deployment_retries() {
-    println!("Test 1: Deployment Retry System");
-    let source = r#"task main {
-  let retries = 3;
-  let status = "starting";
-  
-  while retries > 0 {
-    print "Attempt: ";
-    print retries;
-    retries = retries - 1;
-  }
-  
-  if retries == 0 {
-    print "Deployment complete!";
-  }
-}"#;
-    run_drift_program(source);
-}
-
-fn test_temperature_logic() {
-    println!("\nTest 2: Temperature Logic");
-    let source = r#"task main {
-  let temp = 25;
-  
-  if temp > 30 {
-    print "Hot!";
-  } else {
-    if temp >= 20 {
-      print "Comfortable";
-    } else {
-      print "Cold!";
+    if args.len() < 2 {
+        print_usage();
+        process::exit(1);
     }
-  }
-  
-  let min_temp = min(temp, 20);
-  print "Min of temp and 20: ";
-  print min_temp;
-}"#;
-    run_drift_program(source);
+
+    match args[1].as_str() {
+        "--help" | "-h" => {
+            print_usage();
+            process::exit(0);
+        }
+        "--version" | "-v" => {
+            println!("drift {}", VERSION);
+            process::exit(0);
+        }
+        "compile" => cmd_compile(&args[2..]),
+        "run" => cmd_run(&args[2..]),
+        path if path.ends_with(".drf") => {
+            // Shorthand: `drift program.drf` compiles and runs in one step
+            compile_and_run(path);
+        }
+        path if path.ends_with(".drfc") => {
+            // Shorthand: `drift program.drfc` runs a compiled bytecode file
+            run_bytecode_file(path);
+        }
+        other => {
+            eprintln!("Error: Unknown command or unsupported file: '{}'", other);
+            eprintln!("Run 'drift --help' for usage information.");
+            process::exit(1);
+        }
+    }
 }
 
-fn test_countdown() {
-    println!("\nTest 3: Countdown Timer");
-    let source = r#"task main {
-  let count = 5;
-  
-  while count > 0 {
-    print count;
-    count = count - 1;
-  }
-  
-  print "Blastoff!";
-}"#;
-    run_drift_program(source);
+fn print_usage() {
+    println!("Drift Compiler v{}", VERSION);
+    println!();
+    println!("Usage:");
+    println!("  drift <file.drf>              Compile and run a Drift program");
+    println!("  drift compile <file.drf>      Compile to bytecode (.drfc)");
+    println!("  drift run <file.drfc>         Run a compiled bytecode file");
+    println!();
+    println!("Options:");
+    println!("  -o <output>                   Output path for compile (default: <input>.drfc)");
+    println!("  -h, --help                    Print this help message");
+    println!("  -v, --version                 Print version");
+    println!();
+    println!("Examples:");
+    println!("  drift program.drf             Compile and run in one step");
+    println!("  drift compile program.drf     Produces program.drfc");
+    println!("  drift compile program.drf -o out.drfc");
+    println!("  drift run program.drfc        Execute compiled bytecode");
 }
 
-fn test_score_calculation() {
-    println!("\nTest 4: Score Calculation with Built-in Functions");
-    let source = r#"task main {
-  let score1 = -50;
-  let score2 = 75;
-  let score3 = 40;
-  
-  let abs_score1 = abs(score1);
-  print "Absolute score1: ";
-  print abs_score1;
-  
-  let high_score = max(score2, score3);
-  print "High score: ";
-  print high_score;
-  
-  let low_score = min(score2, score3);
-  print "Low score: ";
-  print low_score;
-  
-  if high_score > low_score {
-    print "Scores vary!";
-  }
-}"#;
-    run_drift_program(source);
+// ── Subcommands ─────────────────────────────────────────────────────
+
+fn cmd_compile(args: &[String]) {
+    if args.is_empty() {
+        eprintln!("Error: Missing input file.");
+        eprintln!("Usage: drift compile <file.drf> [-o output.drfc]");
+        process::exit(1);
+    }
+
+    let input = &args[0];
+    if !input.ends_with(".drf") {
+        eprintln!("Error: Expected a .drf source file, got '{}'", input);
+        process::exit(1);
+    }
+
+    // Parse optional -o flag
+    let output = parse_output_flag(args).unwrap_or_else(|| {
+        input.strip_suffix(".drf").unwrap().to_string() + ".drfc"
+    });
+
+    let source = read_source_file(input);
+    let bytecode_data = compile_source(&source);
+    let binary = bytecode::serialize(&bytecode_data);
+
+    match fs::write(&output, &binary) {
+        Ok(_) => {
+            println!(
+                "Compiled {} -> {} ({} instructions, {} bytes)",
+                input,
+                output,
+                bytecode_data.len(),
+                binary.len()
+            );
+        }
+        Err(e) => {
+            eprintln!("Error: Could not write '{}': {}", output, e);
+            process::exit(1);
+        }
+    }
 }
 
-fn run_drift_program(source: &str) {
+fn cmd_run(args: &[String]) {
+    if args.is_empty() {
+        eprintln!("Error: Missing input file.");
+        eprintln!("Usage: drift run <file.drfc>");
+        process::exit(1);
+    }
+
+    let input = &args[0];
+    if !input.ends_with(".drfc") {
+        eprintln!("Error: Expected a .drfc bytecode file, got '{}'", input);
+        eprintln!("Hint: Use 'drift compile {}' first to produce a .drfc file.", input);
+        process::exit(1);
+    }
+
+    run_bytecode_file(input);
+}
+
+// ── Pipeline functions ──────────────────────────────────────────────
+
+/// Read source from a .drf file.
+fn read_source_file(path: &str) -> String {
+    match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(e) => {
+            eprintln!("Error: Could not read '{}': {}", path, e);
+            process::exit(1);
+        }
+    }
+}
+
+/// Run the full front-end pipeline: lex -> parse -> analyze -> compile.
+/// Returns the bytecode instruction list.
+fn compile_source(source: &str) -> Vec<bytecode::Instruction> {
     let mut lexer = Lexer::new(source.to_string());
     let tokens = lexer.tokenize();
 
@@ -122,17 +156,56 @@ fn run_drift_program(source: &str) {
     let program = parser.parse();
 
     let mut analyzer = SemanticAnalyzer::new();
-    match analyzer.analyze(&program) {
-        Ok(_) => {},
-        Err(e) => {
-            eprintln!("ERROR: {}", e);
-            return;
-        }
+    if let Err(e) = analyzer.analyze(&program) {
+        eprintln!("Error: {}", e);
+        process::exit(1);
     }
 
     let mut compiler = Compiler::new();
-    let bytecode = compiler.compile(&program);
+    compiler.compile(&program)
+}
+
+/// Load and execute a .drfc bytecode file.
+fn run_bytecode_file(path: &str) {
+    let data = match fs::read(path) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("Error: Could not read '{}': {}", path, e);
+            process::exit(1);
+        }
+    };
+
+    let instructions = match bytecode::deserialize(&data) {
+        Ok(instrs) => instrs,
+        Err(e) => {
+            eprintln!("Error: Invalid bytecode file '{}': {}", path, e);
+            process::exit(1);
+        }
+    };
 
     let mut vm = VM::new();
-    vm.execute(&bytecode);
+    vm.execute(&instructions);
+}
+
+/// Compile and immediately run (shorthand for `drift program.drf`).
+fn compile_and_run(path: &str) {
+    let source = read_source_file(path);
+    let bytecode_data = compile_source(&source);
+    let mut vm = VM::new();
+    vm.execute(&bytecode_data);
+}
+
+/// Parse `-o <output>` from the argument list.
+fn parse_output_flag(args: &[String]) -> Option<String> {
+    for i in 0..args.len() {
+        if args[i] == "-o" {
+            if i + 1 < args.len() {
+                return Some(args[i + 1].clone());
+            } else {
+                eprintln!("Error: -o flag requires an output path.");
+                process::exit(1);
+            }
+        }
+    }
+    None
 }

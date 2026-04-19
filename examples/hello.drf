@@ -1,0 +1,14 @@
+task main {
+  print "Hello, Drift!";
+  print "Welcome to the Drift programming language.";
+
+  let name = "World";
+  print "Hello, ";
+  print name;
+
+  let x = 10;
+  let y = 20;
+  let sum = x + y;
+  print "10 + 20 =";
+  print sum;
+}

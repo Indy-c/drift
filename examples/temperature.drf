@@ -1,0 +1,27 @@
+task main {
+  let temp = 25;
+
+  print "Current temperature:";
+  print temp;
+
+  if temp > 30 {
+    print "Status: Hot!";
+  } else {
+    if temp >= 20 {
+      print "Status: Comfortable";
+    } else {
+      print "Status: Cold!";
+    }
+  }
+
+  let abs_temp = abs(-15);
+  print "Absolute value of -15:";
+  print abs_temp;
+
+  let low = min(temp, 30);
+  let high = max(temp, 30);
+  print "Min of 25 and 30:";
+  print low;
+  print "Max of 25 and 30:";
+  print high;
+}
